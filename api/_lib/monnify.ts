@@ -16,27 +16,38 @@ export interface MonnifyBank {
 interface TokenCache {
   accessToken: string;
   expiresAt: number;
+  baseUrl: string;
 }
 
 let cachedToken: TokenCache | null = null;
-let cachedBanks: { items: MonnifyBank[]; fetchedAt: number } | null = null;
+let cachedBanks: { items: MonnifyBank[]; fetchedAt: number; baseUrl: string } | null = null;
 
 function cleanEnv(value: string | undefined): string {
   return (value || '').trim().replace(/^['"]|['"]$/g, '');
+}
+
+function getAlternateBaseUrl(baseUrl: string): string {
+  return baseUrl.includes('sandbox')
+    ? 'https://api.monnify.com'
+    : 'https://sandbox.monnify.com';
 }
 
 export function getMonnifyConfig() {
   const apiKey = cleanEnv(process.env.MONNIFY_API_KEY);
   const secretKey = cleanEnv(process.env.MONNIFY_SECRET_KEY);
   const rawBase = cleanEnv(process.env.MONNIFY_BASE_URL).replace(/\/+$/, '');
+
   let baseUrl: string;
-  if (rawBase && ALLOWED_MONNIFY_HOSTS.has(rawBase)) {
+  if (apiKey.startsWith('MK_TEST_')) {
+    baseUrl = 'https://sandbox.monnify.com';
+  } else if (apiKey.startsWith('MK_PROD_')) {
+    baseUrl = 'https://api.monnify.com';
+  } else if (rawBase && ALLOWED_MONNIFY_HOSTS.has(rawBase)) {
     baseUrl = rawBase;
   } else {
-    baseUrl = apiKey.startsWith('MK_TEST_')
-      ? 'https://sandbox.monnify.com'
-      : 'https://api.monnify.com';
+    baseUrl = 'https://api.monnify.com';
   }
+
   return {
     configured: Boolean(apiKey && secretKey),
     apiKey,
@@ -45,17 +56,16 @@ export function getMonnifyConfig() {
   };
 }
 
-export async function getMonnifyAccessToken(): Promise<string> {
-  const { configured, apiKey, secretKey, baseUrl } = getMonnifyConfig();
-  if (!configured) {
-    throw new Error('MONNIFY_NOT_CONFIGURED');
-  }
-
-  if (cachedToken && Date.now() < cachedToken.expiresAt - 60_000) {
-    return cachedToken.accessToken;
-  }
-
-  const credentials = Buffer.from(`${apiKey}:${secretKey}`).toString('base64');
+async function requestMonnifyToken(
+  baseUrl: string,
+  credentials: string,
+): Promise<{
+  ok: boolean;
+  status: number;
+  accessToken?: string;
+  expiresIn?: number;
+  responseMessage?: string;
+}> {
   const res = await fetch(`${baseUrl}/api/v1/auth/login`, {
     method: 'POST',
     headers: {
@@ -70,33 +80,95 @@ export async function getMonnifyAccessToken(): Promise<string> {
     responseBody?: { accessToken?: string; expiresIn?: number };
   };
 
-  if (!res.ok || !payload.requestSuccessful || !payload.responseBody?.accessToken) {
-    cachedToken = null;
-    throw new Error(payload.responseMessage || 'Monnify authentication failed');
+  if (res.ok && payload.requestSuccessful && payload.responseBody?.accessToken) {
+    return {
+      ok: true,
+      status: res.status,
+      accessToken: payload.responseBody.accessToken,
+      expiresIn: payload.responseBody.expiresIn || 3600,
+    };
   }
 
-  const expiresInSec = payload.responseBody.expiresIn || 3600;
+  return {
+    ok: false,
+    status: res.status,
+    responseMessage: payload.responseMessage || 'Monnify authentication failed',
+  };
+}
+
+export async function getMonnifyAccessToken(): Promise<{ accessToken: string; baseUrl: string }> {
+  const { configured, apiKey, secretKey, baseUrl } = getMonnifyConfig();
+  if (!configured) {
+    throw new Error('MONNIFY_NOT_CONFIGURED');
+  }
+
+  if (cachedToken && Date.now() < cachedToken.expiresAt - 60_000) {
+    return { accessToken: cachedToken.accessToken, baseUrl: cachedToken.baseUrl };
+  }
+
+  const credentials = Buffer.from(`${apiKey}:${secretKey}`).toString('base64');
+  let activeBaseUrl = baseUrl;
+  let auth = await requestMonnifyToken(activeBaseUrl, credentials);
+
+  if (
+    !auth.ok &&
+    (auth.status === 401 || /environment|credentials/i.test(auth.responseMessage || ''))
+  ) {
+    const fallbackUrl = getAlternateBaseUrl(activeBaseUrl);
+    const fallbackAuth = await requestMonnifyToken(fallbackUrl, credentials);
+    if (fallbackAuth.ok && fallbackAuth.accessToken) {
+      activeBaseUrl = fallbackUrl;
+      auth = fallbackAuth;
+    }
+  }
+
+  if (!auth.ok || !auth.accessToken) {
+    cachedToken = null;
+    throw new Error(auth.responseMessage || 'Monnify authentication failed');
+  }
+
+  if (cachedBanks && cachedBanks.baseUrl !== activeBaseUrl) {
+    cachedBanks = null;
+  }
+
   cachedToken = {
-    accessToken: payload.responseBody.accessToken,
-    expiresAt: Date.now() + expiresInSec * 1000,
+    accessToken: auth.accessToken,
+    expiresAt: Date.now() + (auth.expiresIn || 3600) * 1000,
+    baseUrl: activeBaseUrl,
   };
 
-  return cachedToken.accessToken;
+  return { accessToken: cachedToken.accessToken, baseUrl: cachedToken.baseUrl };
 }
 
 export async function fetchMonnifyBanks(force = false): Promise<MonnifyBank[]> {
-  if (!force && cachedBanks && Date.now() - cachedBanks.fetchedAt < 3600_000) {
+  let { accessToken, baseUrl } = await getMonnifyAccessToken();
+
+  if (
+    !force &&
+    cachedBanks &&
+    cachedBanks.baseUrl === baseUrl &&
+    Date.now() - cachedBanks.fetchedAt < 3600_000
+  ) {
     return cachedBanks.items;
   }
 
-  const { baseUrl } = getMonnifyConfig();
-  const token = await getMonnifyAccessToken();
-  const res = await fetch(`${baseUrl}/api/v1/banks`, {
+  let res = await fetch(`${baseUrl}/api/v1/banks`, {
     method: 'GET',
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${accessToken}`,
     },
   });
+
+  if (res.status === 401) {
+    cachedToken = null;
+    ({ accessToken, baseUrl } = await getMonnifyAccessToken());
+    res = await fetch(`${baseUrl}/api/v1/banks`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+  }
 
   const payload = (await res.json()) as {
     requestSuccessful?: boolean;
@@ -104,7 +176,7 @@ export async function fetchMonnifyBanks(force = false): Promise<MonnifyBank[]> {
   };
 
   if (res.ok && payload.requestSuccessful && Array.isArray(payload.responseBody)) {
-    cachedBanks = { items: payload.responseBody, fetchedAt: Date.now() };
+    cachedBanks = { items: payload.responseBody, fetchedAt: Date.now(), baseUrl };
     return payload.responseBody;
   }
 
@@ -160,7 +232,7 @@ export async function resolveMonnifyAccount(params: {
     };
   }
 
-  const { configured, baseUrl } = getMonnifyConfig();
+  const { configured } = getMonnifyConfig();
   if (!configured) {
     return {
       status: 200,
@@ -173,7 +245,7 @@ export async function resolveMonnifyAccount(params: {
   }
 
   try {
-    let token = await getMonnifyAccessToken();
+    let { accessToken: token, baseUrl } = await getMonnifyAccessToken();
     const resolvedBankCode = await resolveBankCodeForMonnify(rawBankCode, bankName);
 
     const candidateCodes = [resolvedBankCode];
@@ -183,6 +255,10 @@ export async function resolveMonnifyAccount(params: {
       }
     } else if (bankName && /palmpay/i.test(bankName) && !candidateCodes.includes('100033')) {
       candidateCodes.unshift('100033');
+    } else if (bankName && /moniepoint/i.test(bankName)) {
+      for (const alt of ['50515', '090405']) {
+        if (!candidateCodes.includes(alt)) candidateCodes.push(alt);
+      }
     }
 
     let lastResponse: Response | null = null;
@@ -198,11 +274,14 @@ export async function resolveMonnifyAccount(params: {
     } | null = null;
 
     for (const codeToTry of candidateCodes) {
-      const url = new URL(`${baseUrl}/api/v2/disbursements/account/validate`);
-      url.searchParams.set('accountNumber', accountNumber);
-      url.searchParams.set('bankCode', codeToTry);
+      const buildUrl = (host: string) => {
+        const url = new URL(`${host}/api/v2/disbursements/account/validate`);
+        url.searchParams.set('accountNumber', accountNumber);
+        url.searchParams.set('bankCode', codeToTry);
+        return url.toString();
+      };
 
-      let response = await fetch(url.toString(), {
+      let response = await fetch(buildUrl(baseUrl), {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -211,8 +290,8 @@ export async function resolveMonnifyAccount(params: {
 
       if (response.status === 401) {
         cachedToken = null;
-        token = await getMonnifyAccessToken();
-        response = await fetch(url.toString(), {
+        ({ accessToken: token, baseUrl } = await getMonnifyAccessToken());
+        response = await fetch(buildUrl(baseUrl), {
           method: 'GET',
           headers: {
             Authorization: `Bearer ${token}`,
