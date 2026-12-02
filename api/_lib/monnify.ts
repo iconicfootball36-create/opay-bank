@@ -21,13 +21,22 @@ interface TokenCache {
 let cachedToken: TokenCache | null = null;
 let cachedBanks: { items: MonnifyBank[]; fetchedAt: number } | null = null;
 
+function cleanEnv(value: string | undefined): string {
+  return (value || '').trim().replace(/^['"]|['"]$/g, '');
+}
+
 export function getMonnifyConfig() {
-  const apiKey = (process.env.MONNIFY_API_KEY || '').trim();
-  const secretKey = (process.env.MONNIFY_SECRET_KEY || '').trim();
-  const rawBase = (process.env.MONNIFY_BASE_URL || 'https://api.monnify.com')
-    .trim()
-    .replace(/\/+$/, '');
-  const baseUrl = ALLOWED_MONNIFY_HOSTS.has(rawBase) ? rawBase : 'https://api.monnify.com';
+  const apiKey = cleanEnv(process.env.MONNIFY_API_KEY);
+  const secretKey = cleanEnv(process.env.MONNIFY_SECRET_KEY);
+  const rawBase = cleanEnv(process.env.MONNIFY_BASE_URL).replace(/\/+$/, '');
+  let baseUrl: string;
+  if (rawBase && ALLOWED_MONNIFY_HOSTS.has(rawBase)) {
+    baseUrl = rawBase;
+  } else {
+    baseUrl = apiKey.startsWith('MK_TEST_')
+      ? 'https://sandbox.monnify.com'
+      : 'https://api.monnify.com';
+  }
   return {
     configured: Boolean(apiKey && secretKey),
     apiKey,
@@ -164,32 +173,20 @@ export async function resolveMonnifyAccount(params: {
   }
 
   try {
-    const token = await getMonnifyAccessToken();
+    let token = await getMonnifyAccessToken();
     const resolvedBankCode = await resolveBankCodeForMonnify(rawBankCode, bankName);
 
-    const url = new URL(`${baseUrl}/api/v2/disbursements/account/validate`);
-    url.searchParams.set('accountNumber', accountNumber);
-    url.searchParams.set('bankCode', resolvedBankCode);
-
-    let response = await fetch(url.toString(), {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (response.status === 401) {
-      cachedToken = null;
-      const freshToken = await getMonnifyAccessToken();
-      response = await fetch(url.toString(), {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${freshToken}`,
-        },
-      });
+    const candidateCodes = [resolvedBankCode];
+    if (bankName && /opay/i.test(bankName)) {
+      for (const alt of ['999992', '305', '100004']) {
+        if (!candidateCodes.includes(alt)) candidateCodes.push(alt);
+      }
+    } else if (bankName && /palmpay/i.test(bankName) && !candidateCodes.includes('100033')) {
+      candidateCodes.unshift('100033');
     }
 
-    const data = (await response.json()) as {
+    let lastResponse: Response | null = null;
+    let lastData: {
       requestSuccessful?: boolean;
       responseMessage?: string;
       responseBody?: {
@@ -198,30 +195,68 @@ export async function resolveMonnifyAccount(params: {
         bankCode?: string;
         bankName?: string;
       } | null;
-    };
+    } | null = null;
 
-    if (!response.ok || !data.requestSuccessful || !data.responseBody?.accountName) {
-      return {
-        status: response.ok ? 404 : response.status,
-        body: {
-          ok: false,
-          configured: true,
-          error:
-            data.responseMessage ||
-            'Could not verify this account number with the selected bank.',
+    for (const codeToTry of candidateCodes) {
+      const url = new URL(`${baseUrl}/api/v2/disbursements/account/validate`);
+      url.searchParams.set('accountNumber', accountNumber);
+      url.searchParams.set('bankCode', codeToTry);
+
+      let response = await fetch(url.toString(), {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
         },
+      });
+
+      if (response.status === 401) {
+        cachedToken = null;
+        token = await getMonnifyAccessToken();
+        response = await fetch(url.toString(), {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      }
+
+      const data = (await response.json()) as {
+        requestSuccessful?: boolean;
+        responseMessage?: string;
+        responseBody?: {
+          accountNumber?: string;
+          accountName?: string;
+          bankCode?: string;
+          bankName?: string;
+        } | null;
       };
+
+      if (response.ok && data.requestSuccessful && data.responseBody?.accountName) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            configured: true,
+            accountNumber: data.responseBody.accountNumber || accountNumber,
+            accountName: data.responseBody.accountName,
+            bankCode: data.responseBody.bankCode || codeToTry,
+            bankName: data.responseBody.bankName || bankName,
+          },
+        };
+      }
+
+      lastResponse = response;
+      lastData = data;
     }
 
     return {
-      status: 200,
+      status: lastResponse?.ok ? 404 : lastResponse?.status || 404,
       body: {
-        ok: true,
+        ok: false,
         configured: true,
-        accountNumber: data.responseBody.accountNumber || accountNumber,
-        accountName: data.responseBody.accountName,
-        bankCode: data.responseBody.bankCode || resolvedBankCode,
-        bankName: data.responseBody.bankName || bankName,
+        error:
+          lastData?.responseMessage ||
+          'Could not verify this account number with the selected bank.',
       },
     };
   } catch (err) {

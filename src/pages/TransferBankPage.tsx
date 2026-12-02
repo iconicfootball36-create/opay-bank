@@ -85,7 +85,7 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
       .then((r) => r.json())
       .then((data: { ok?: boolean; banks?: { name: string; code: string }[] }) => {
         if (!active || !data.ok || !Array.isArray(data.banks) || data.banks.length === 0) return;
-        const merged = [...BANKS];
+        const merged = BANKS.map((b) => ({ ...b }));
         data.banks.forEach((mb) => {
           const existing = merged.find(
             (b) =>

@@ -28,7 +28,7 @@ export const BANKS: Bank[] = [
   { id: 'keystone', name: 'Keystone Bank', shortName: 'Keystone', code: '082', color: '#0284C7', textColor: '#FFFFFF', successRate: 97.4, category: 'commercial' },
   { id: 'kuda', name: 'Kuda Bank', shortName: 'Kuda', code: '50211', color: '#40196D', textColor: '#FFFFFF', successRate: 99.3, category: 'fintech' },
   { id: 'moniepoint', name: 'Moniepoint MFB', shortName: 'Moniepoint', code: '50515', color: '#0055FF', textColor: '#FFFFFF', successRate: 99.6, category: 'fintech' },
-  { id: 'palmpay', name: 'PalmPay', shortName: 'PalmPay', code: '999991', color: '#6E3AFF', textColor: '#FFFFFF', successRate: 99.7, category: 'fintech' },
+  { id: 'palmpay', name: 'PalmPay', shortName: 'PalmPay', code: '100033', color: '#6E3AFF', textColor: '#FFFFFF', successRate: 99.7, category: 'fintech' },
   { id: 'polaris', name: 'Polaris Bank', shortName: 'Polaris', code: '076', color: '#6D28D9', textColor: '#FFFFFF', successRate: 97.9, category: 'commercial' },
   { id: 'providus', name: 'Providus Bank', shortName: 'Providus', code: '101', color: '#0F172A', textColor: '#F59E0B', successRate: 99.0, category: 'commercial' },
   { id: 'stanbic', name: 'Stanbic IBTC Bank', shortName: 'Stanbic', code: '221', color: '#0033A1', textColor: '#FFFFFF', successRate: 98.6, category: 'commercial' },
