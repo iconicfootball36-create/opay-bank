@@ -1,0 +1,6 @@
+{
+  "name": "OPay Digital Bank",
+  "description": "Mobile-first digital banking PWA for instant bank transfers, OWealth daily interest savings, airtime & bill payments, virtual cards, and shareable transaction receipts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
