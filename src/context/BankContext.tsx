@@ -255,6 +255,7 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
     amount: number,
     source: 'combined' | 'wallet' | 'owealth'
   ): { walletBalance: number; owealthBalance: number } | null => {
+    if (!Number.isFinite(amount) || amount <= 0) return null;
     if (source === 'wallet') {
       if (prev.walletBalance < amount) return null;
       return {
@@ -293,7 +294,7 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
     category,
     source,
   }) => {
-    if (amount <= 0) return { ok: false, error: 'Enter a valid amount' };
+    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'Enter a valid amount' };
 
     const bank = BANKS.find((b) => b.id === bankId);
     const bankName = bank?.name || 'Bank';
@@ -395,7 +396,7 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const moveOWealth: BankContextValue['moveOWealth'] = (direction, amount) => {
-    if (amount <= 0) return { ok: false, error: 'Enter a valid amount' };
+    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'Enter a valid amount' };
     if (direction === 'in' && state.walletBalance < amount) {
       return { ok: false, error: 'Insufficient wallet balance' };
     }
@@ -657,6 +658,12 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const addSavingsGoal: BankContextValue['addSavingsGoal'] = (name, targetAmount, initialDeposit, planType) => {
+    if (!Number.isFinite(targetAmount) || targetAmount < 1000) {
+      return { ok: false, error: 'Target amount must be at least ₦1,000' };
+    }
+    if (!Number.isFinite(initialDeposit) || initialDeposit < 0) {
+      return { ok: false, error: 'Enter a valid initial deposit' };
+    }
     if (initialDeposit > 0) {
       const updated = deductFunds(state, initialDeposit, 'combined');
       if (!updated) return { ok: false, error: 'Insufficient balance' };
@@ -691,12 +698,16 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
         transactionNo: `26${generateIdNumber(22)}`,
         sessionId: `10000426${generateIdNumber(22)}`,
       };
-      updateState((prev) => ({
-        ...prev,
-        ...updated,
-        savingsGoals: [goal, ...prev.savingsGoals],
-        transactions: [tx, ...prev.transactions],
-      }));
+      updateState((prev) => {
+        const fresh = deductFunds(prev, initialDeposit, 'combined');
+        if (!fresh) return prev;
+        return {
+          ...prev,
+          ...fresh,
+          savingsGoals: [goal, ...prev.savingsGoals],
+          transactions: [tx, ...prev.transactions],
+        };
+      });
       return { ok: true };
     }
     const goal: SavingsGoal = {
@@ -713,13 +724,19 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const topUpSavingsGoal: BankContextValue['topUpSavingsGoal'] = (goalId, amount) => {
-    const updated = deductFunds(state, amount, 'combined');
-    if (!updated) return { ok: false, error: 'Insufficient balance' };
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: false, error: 'Enter a valid amount greater than ₦0' };
+    }
     const goal = state.savingsGoals.find((g) => g.id === goalId);
+    if (!goal) {
+      return { ok: false, error: 'Savings goal not found' };
+    }
+    const updated = deductFunds(state, amount, 'combined');
+    if (!updated) return { ok: false, error: 'Insufficient Wallet & OWealth balance' };
     const now = new Date();
     const tx: Transaction = {
       id: `tx-${Date.now()}`,
-      title: `Top-up ${goal?.name || 'Savings'}`,
+      title: `Top-up ${goal.name}`,
       type: 'owealth',
       direction: 'out',
       amount,
@@ -728,7 +745,7 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
       timestamp: now.toISOString(),
       displayDate: formatDisplayDate(now),
       receiptDate: formatReceiptDate(now),
-      recipientName: goal?.name || 'Savings Plan',
+      recipientName: goal.name,
       recipientBank: 'OPay Wealth',
       recipientAccount: state.userProfile.maskedPhone,
       senderName: state.userProfile.fullName,
@@ -738,14 +755,18 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
       transactionNo: `26${generateIdNumber(22)}`,
       sessionId: `10000426${generateIdNumber(22)}`,
     };
-    updateState((prev) => ({
-      ...prev,
-      ...updated,
-      savingsGoals: prev.savingsGoals.map((g) =>
-        g.id === goalId ? { ...g, savedAmount: g.savedAmount + amount } : g
-      ),
-      transactions: [tx, ...prev.transactions],
-    }));
+    updateState((prev) => {
+      const fresh = deductFunds(prev, amount, 'combined');
+      if (!fresh) return prev;
+      return {
+        ...prev,
+        ...fresh,
+        savingsGoals: prev.savingsGoals.map((g) =>
+          g.id === goalId ? { ...g, savedAmount: Number((g.savedAmount + amount).toFixed(2)) } : g
+        ),
+        transactions: [tx, ...prev.transactions],
+      };
+    });
     return { ok: true };
   };
 

@@ -11,12 +11,13 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useBank } from '../context/BankContext';
 import { formatNaira } from '../data/banks';
 import { SavingsGoal } from '../types/bank';
 
 export const WealthPage: React.FC = () => {
-  const { state, toggleHideBalance, moveOWealth, addSavingsGoal, topUpSavingsGoal, claimVoucher } = useBank();
+  const { state, navigate, toggleHideBalance, moveOWealth, addSavingsGoal, topUpSavingsGoal, claimVoucher } = useBank();
 
   const [moveModal, setMoveModal] = useState<'in' | 'out' | null>(null);
   const [moveAmount, setMoveAmount] = useState('');
@@ -31,11 +32,21 @@ export const WealthPage: React.FC = () => {
 
   const [topUpGoalId, setTopUpGoalId] = useState<string | null>(null);
   const [topUpAmount, setTopUpAmount] = useState('1000');
+  const [topUpError, setTopUpError] = useState('');
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const combinedAvailable = state.walletBalance + state.owealthBalance;
+  const activeTopUpGoal = state.savingsGoals.find((g) => g.id === topUpGoalId) || null;
 
   const totalSavings =
     state.owealthBalance + state.savingsGoals.reduce((acc, g) => acc + g.savedAmount, 0);
 
   const mask = (v: string) => (state.hideBalance ? '****' : v);
+
+  const showToast = (msg: string) => {
+    setStatusMsg(msg);
+    setTimeout(() => setStatusMsg(null), 3000);
+  };
 
   const handleMove = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,6 +54,11 @@ export const WealthPage: React.FC = () => {
     const amt = parseFloat(moveAmount) || 0;
     const res = moveOWealth(moveModal, amt);
     if (res.ok) {
+      showToast(
+        moveModal === 'in'
+          ? `Moved ${formatNaira(amt)} to OWealth`
+          : `Withdrew ${formatNaira(amt)} to Wallet`
+      );
       setMoveModal(null);
       setMoveAmount('');
       setMoveError('');
@@ -64,6 +80,7 @@ export const WealthPage: React.FC = () => {
       if (deposit >= 5000) {
         claimVoucher('v-690-savings');
       }
+      showToast(`Created savings plan "${goalName.trim()}"`);
       setShowNewGoal(false);
       setGoalName('');
       setGoalError('');
@@ -75,13 +92,19 @@ export const WealthPage: React.FC = () => {
   const handleTopUpGoal = (e: React.FormEvent) => {
     e.preventDefault();
     if (!topUpGoalId) return;
-    const amt = parseFloat(topUpAmount) || 0;
+    const amt = parseFloat(topUpAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setTopUpError('Please enter a valid amount greater than ₦0.');
+      return;
+    }
     const res = topUpSavingsGoal(topUpGoalId, amt);
     if (res.ok) {
+      showToast(`Added ${formatNaira(amt)} to ${activeTopUpGoal?.name || 'savings plan'}`);
       setTopUpGoalId(null);
       setTopUpAmount('1000');
+      setTopUpError('');
     } else {
-      setGoalError(res.error || 'Insufficient balance');
+      setTopUpError(res.error || 'Insufficient balance');
     }
   };
 
@@ -100,6 +123,13 @@ export const WealthPage: React.FC = () => {
           {state.hideBalance ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
         </button>
       </header>
+
+      {statusMsg && (
+        <div className="rounded-2xl bg-[#E7F8F1] border border-[#00B876]/25 px-4 py-2.5 text-xs font-semibold text-[#008C5A] flex items-center gap-2">
+          <Check className="w-4 h-4 shrink-0" />
+          <span>{statusMsg}</span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-7 space-y-4">
@@ -189,8 +219,12 @@ export const WealthPage: React.FC = () => {
                         </div>
                       </div>
                       <button
-                        onClick={() => setTopUpGoalId(goal.id)}
-                        className="px-3 py-1.5 rounded-full bg-[#00B876] text-white text-xs font-semibold cursor-pointer"
+                        onClick={() => {
+                          setTopUpError('');
+                          setTopUpAmount('1000');
+                          setTopUpGoalId(goal.id);
+                        }}
+                        className="px-3 py-1.5 rounded-full bg-[#00B876] hover:bg-[#00A368] text-white text-xs font-semibold cursor-pointer"
                       >
                         Top Up
                       </button>
@@ -371,25 +405,91 @@ export const WealthPage: React.FC = () => {
             className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-display font-bold text-[#111827]">Top Up Savings Goal</h3>
+              <div>
+                <h3 className="text-base font-display font-bold text-[#111827]">Top Up Savings Goal</h3>
+                {activeTopUpGoal && (
+                  <p className="text-xs text-gray-500 mt-0.5">{activeTopUpGoal.name}</p>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={() => setTopUpGoalId(null)}
+                onClick={() => {
+                  setTopUpGoalId(null);
+                  setTopUpError('');
+                }}
                 className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            <div className="flex items-center justify-between text-xs text-gray-500 tabular-nums">
+              <span>Available (Wallet + OWealth): {formatNaira(combinedAvailable)}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setTopUpGoalId(null);
+                  navigate({ type: 'add-money' });
+                }}
+                className="font-semibold text-[#00B876] hover:text-[#008C5A] cursor-pointer"
+              >
+                + Add Money
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {[500, 1000, 5000, 10000].map((preset) => (
+                <button
+                  type="button"
+                  key={preset}
+                  onClick={() => {
+                    setTopUpAmount(String(preset));
+                    setTopUpError('');
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold tabular-nums cursor-pointer ${
+                    Number(topUpAmount) === preset
+                      ? 'bg-[#E7F8F1] text-[#008C5A] ring-1 ring-[#00B876]'
+                      : 'bg-[#F4F5F7] text-[#111827]'
+                  }`}
+                >
+                  ₦{preset.toLocaleString()}
+                </button>
+              ))}
+            </div>
+
             <input
               type="number"
+              min="1"
+              step="0.01"
               value={topUpAmount}
-              onChange={(e) => setTopUpAmount(e.target.value)}
+              onChange={(e) => {
+                setTopUpAmount(e.target.value);
+                setTopUpError('');
+              }}
               placeholder="Amount (₦)"
-              className="w-full h-12 rounded-xl bg-[#F4F5F7] px-4 text-base font-bold tabular-nums focus:outline-none"
+              className="w-full h-12 rounded-xl bg-[#F4F5F7] px-4 text-base font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00B876]"
+              autoFocus
             />
+
+            {topUpError && (
+              <div className="rounded-xl bg-red-50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-red-600">
+                <span>{topUpError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTopUpGoalId(null);
+                    navigate({ type: 'add-money' });
+                  }}
+                  className="font-bold text-[#008C5A] underline shrink-0 cursor-pointer"
+                >
+                  Fund Wallet
+                </button>
+              </div>
+            )}
+
             <button
               type="submit"
-              className="w-full h-12 rounded-full bg-[#00B876] text-white font-bold text-sm cursor-pointer"
+              className="w-full h-12 rounded-full bg-[#00B876] hover:bg-[#00A368] text-white font-bold text-sm cursor-pointer"
             >
               Add Funds
             </button>
