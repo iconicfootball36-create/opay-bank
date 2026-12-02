@@ -206,7 +206,7 @@ const AppRouter: React.FC = () => {
 
       {/* Mobile Fixed Bottom 5-Tab Bar */}
       <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-100 pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-gray-100 pb-safe"
         aria-label="Primary Navigation"
       >
         <div className="grid grid-cols-5 h-16 max-w-lg mx-auto">
