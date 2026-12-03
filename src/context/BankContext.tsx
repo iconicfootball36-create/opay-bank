@@ -12,6 +12,7 @@ import {
 } from '../data/banks';
 import {
   AppScreen,
+  Bank,
   BankCard,
   Beneficiary,
   LinkedExternalAccount,
@@ -50,6 +51,7 @@ interface BankState {
   unreadNotifications: number;
   checkInStreak: number;
   lastCheckInDate: string | null;
+  customBanks: Bank[];
 }
 
 const STORAGE_KEY = 'opay_pwa_bank_state_v1';
@@ -80,6 +82,7 @@ const DEFAULT_STATE: BankState = {
   unreadNotifications: 2,
   checkInStreak: 3,
   lastCheckInDate: null,
+  customBanks: [],
 };
 
 function formatDisplayDate(date: Date): string {
@@ -122,12 +125,18 @@ interface BankContextValue {
   executeTransfer: (params: {
     accountNumber: string;
     bankId: string;
+    bankName?: string;
     recipientName: string;
     amount: number;
     remark?: string;
     category?: string;
     source: 'combined' | 'wallet' | 'owealth';
   }) => { ok: boolean; error?: string; transaction?: Transaction };
+  addCustomBank: (params: {
+    name: string;
+    code?: string;
+    category?: Bank['category'];
+  }) => Bank;
   addMoney: (amount: number, methodLabel: string) => Transaction;
   moveOWealth: (direction: 'in' | 'out', amount: number) => { ok: boolean; error?: string };
   buyAirtimeOrData: (params: {
@@ -187,6 +196,7 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ...parsed,
           securityPin: nextPin,
           userProfile: mergedProfile,
+          customBanks: Array.isArray(parsed.customBanks) ? parsed.customBanks : [],
         };
       }
     } catch {
@@ -285,9 +295,46 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
+  const addCustomBank: BankContextValue['addCustomBank'] = ({ name, code, category }) => {
+    const cleanName = name.trim();
+    const cleanCode = (code || '').replace(/\D/g, '').slice(0, 6);
+    const existing = [...BANKS, ...state.customBanks].find(
+      (b) => b.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (existing) {
+      return existing;
+    }
+
+    const newBank: Bank = {
+      id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      shortName: cleanName.split(/\s+/)[0].slice(0, 8) || cleanName.slice(0, 8),
+      code: cleanCode,
+      color: '#E7F8F1',
+      textColor: '#008C5A',
+      successRate: 99.0,
+      category: category || 'commercial',
+      isCustom: true,
+    };
+
+    updateState((prev) => {
+      const dup = [...BANKS, ...prev.customBanks].some(
+        (b) => b.name.toLowerCase() === cleanName.toLowerCase()
+      );
+      if (dup) return prev;
+      return {
+        ...prev,
+        customBanks: [newBank, ...prev.customBanks],
+      };
+    });
+
+    return newBank;
+  };
+
   const executeTransfer: BankContextValue['executeTransfer'] = ({
     accountNumber,
     bankId,
+    bankName: providedBankName,
     recipientName,
     amount,
     remark,
@@ -296,8 +343,8 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }) => {
     if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'Enter a valid amount' };
 
-    const bank = BANKS.find((b) => b.id === bankId);
-    const bankName = bank?.name || 'Bank';
+    const bank = [...BANKS, ...state.customBanks].find((b) => b.id === bankId);
+    const bankName = providedBankName?.trim() || bank?.name || 'Bank';
 
     const updatedBalances = deductFunds(state, amount, source);
     if (!updatedBalances) {
@@ -925,6 +972,7 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toggleHideBalance,
         resolveAccountName,
         executeTransfer,
+        addCustomBank,
         addMoney,
         moveOWealth,
         buyAirtimeOrData,

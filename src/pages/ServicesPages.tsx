@@ -830,7 +830,7 @@ export const BankCardsAccountsPage: React.FC = () => {
             onChange={(e) => setBankName(e.target.value)}
             className="w-full h-11 rounded-xl bg-[#F4F5F7] px-3.5 text-xs font-semibold"
           >
-            {BANKS.map((b) => (
+            {[...BANKS, ...state.customBanks].map((b) => (
               <option key={b.id} value={b.name}>
                 {b.name}
               </option>

@@ -30,6 +30,7 @@ export interface Bank {
   frequent?: boolean;
   successRate: number;
   category: 'commercial' | 'fintech' | 'mfb';
+  isCustom?: boolean;
 }
 
 export type TransactionType =

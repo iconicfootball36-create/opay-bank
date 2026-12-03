@@ -35,7 +35,7 @@ const CATEGORIES = [
 ];
 
 export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefill }) => {
-  const { state, navigate, goBack, resolveAccountName, executeTransfer } = useBank();
+  const { state, navigate, goBack, resolveAccountName, executeTransfer, addCustomBank } = useBank();
 
   const [step, setStep] = useState<'recipient' | 'amount'>(prefill ? 'amount' : 'recipient');
   const [accountNumber, setAccountNumber] = useState(prefill?.accountNumber || '');
@@ -49,11 +49,17 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
     prefill ? 'local' : null
   );
   const [manualNameEdited, setManualNameEdited] = useState(false);
-  const [bankDirectory, setBankDirectory] = useState<Bank[]>(BANKS);
+  const [manualOverride, setManualOverride] = useState(false);
+  const [monnifyBanks, setMonnifyBanks] = useState<{ name: string; code: string }[]>([]);
 
-  // Select Bank overlay
+  // Select Bank overlay & Add Bank modal
   const [showSelectBank, setShowSelectBank] = useState(false);
   const [bankQuery, setBankQuery] = useState('');
+  const [showAddBankModal, setShowAddBankModal] = useState(false);
+  const [newBankName, setNewBankName] = useState('');
+  const [newBankCode, setNewBankCode] = useState('');
+  const [newUserName, setNewUserName] = useState('');
+  const [addBankError, setAddBankError] = useState('');
 
   // Success Rate Monitor modal
   const [showMonitor, setShowMonitor] = useState(false);
@@ -76,9 +82,45 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
 
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  const bankDirectory = useMemo<Bank[]>(() => {
+    const merged = BANKS.map((b) => ({ ...b }));
+    monnifyBanks.forEach((mb) => {
+      const existing = merged.find(
+        (b) =>
+          b.code === mb.code ||
+          b.name.toLowerCase() === mb.name.toLowerCase()
+      );
+      if (existing) {
+        existing.code = mb.code;
+      } else {
+        merged.push({
+          id: `monnify-${mb.code}`,
+          name: mb.name,
+          shortName: mb.name.slice(0, 6),
+          code: mb.code,
+          color: '#E7F8F1',
+          textColor: '#008C5A',
+          successRate: 98.5,
+          category:
+            mb.name.toLowerCase().includes('microfinance') || mb.name.toLowerCase().includes('mfb')
+              ? 'mfb'
+              : 'commercial',
+        });
+      }
+    });
+    state.customBanks.forEach((cb) => {
+      if (!merged.some((b) => b.id === cb.id || b.name.toLowerCase() === cb.name.toLowerCase())) {
+        merged.push({ ...cb, isCustom: true });
+      }
+    });
+    return merged;
+  }, [monnifyBanks, state.customBanks]);
+
   const selectedBank = bankDirectory.find((b) => b.id === selectedBankId);
   const isMoniepointSelected =
     selectedBankId === 'moniepoint' || Boolean(selectedBank && /moniepoint/i.test(selectedBank.name));
+  const isCustomBankSelected = Boolean(selectedBank?.isCustom);
+  const allowManualName = isMoniepointSelected || isCustomBankSelected || manualOverride;
   const totalAvailable = state.walletBalance + state.owealthBalance;
 
   // Sync live Monnify bank list when configured on backend
@@ -88,32 +130,10 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
       .then((r) => r.json())
       .then((data: { ok?: boolean; banks?: { name: string; code: string }[] }) => {
         if (!active || !data.ok || !Array.isArray(data.banks) || data.banks.length === 0) return;
-        const merged = BANKS.map((b) => ({ ...b }));
-        data.banks.forEach((mb) => {
-          const existing = merged.find(
-            (b) =>
-              b.code === mb.code ||
-              b.name.toLowerCase() === mb.name.toLowerCase()
-          );
-          if (existing) {
-            existing.code = mb.code;
-          } else {
-            merged.push({
-              id: `monnify-${mb.code}`,
-              name: mb.name,
-              shortName: mb.name.slice(0, 6),
-              code: mb.code,
-              color: '#E7F8F1',
-              textColor: '#008C5A',
-              successRate: 98.5,
-              category: mb.name.toLowerCase().includes('microfinance') || mb.name.toLowerCase().includes('mfb') ? 'mfb' : 'commercial',
-            });
-          }
-        });
-        setBankDirectory(merged);
+        setMonnifyBanks(data.banks);
       })
       .catch(() => {
-        // Offline or server unavailable; keep static BANKS list
+        // Offline or server unavailable; keep static + custom banks list
       });
     return () => {
       active = false;
@@ -123,7 +143,7 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
   // Auto-resolve account name via Monnify API when 10 digits & bank selected
   useEffect(() => {
     if (accountNumber.length !== 10 || !selectedBankId) {
-      if (!prefill && !(isMoniepointSelected && manualNameEdited)) {
+      if (!prefill && !(allowManualName && manualNameEdited)) {
         setResolvedName('');
         setResolveError('');
         setResolveSource(null);
@@ -132,13 +152,19 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
       return;
     }
 
-    if (isMoniepointSelected && manualNameEdited) {
+    if (allowManualName && manualNameEdited) {
       setResolvingName(false);
       setResolveError('');
       return;
     }
 
     const bank = bankDirectory.find((b) => b.id === selectedBankId);
+    if (bank?.isCustom && !/^\d{3,6}$/.test(bank.code || '')) {
+      setResolvingName(false);
+      setResolveError('');
+      return;
+    }
+
     const bankCode = bank?.code || (selectedBankId === 'opay' ? '999992' : '058');
     const bankName = bank?.name || 'OPay';
 
@@ -172,7 +198,7 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
             setResolvedName('');
             setResolveSource('monnify');
             setResolveError(
-              isMoniepointSelected ? '' : data.error || 'Could not verify account number.'
+              allowManualName ? '' : data.error || 'Could not verify account number.'
             );
           } else {
             setResolvedName(resolveAccountName(accountNumber, selectedBankId));
@@ -196,7 +222,7 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
     return () => {
       controller.abort();
     };
-  }, [accountNumber, selectedBankId, bankDirectory, isMoniepointSelected, manualNameEdited]);
+  }, [accountNumber, selectedBankId, bankDirectory, allowManualName, manualNameEdited]);
 
   const numericAmount = parseFloat(rawAmount) || 0;
   const magnitude = getAmountMagnitudeLabel(numericAmount);
@@ -212,7 +238,8 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
   const groupedBanks = useMemo(() => {
     const map: Record<string, typeof BANKS> = {};
     filteredBanks.forEach((b) => {
-      const letter = b.name[0].toUpperCase();
+      const firstChar = b.name.trim()[0]?.toUpperCase() || '#';
+      const letter = /^[A-Z]$/.test(firstChar) ? firstChar : '#';
       if (!map[letter]) map[letter] = [];
       map[letter].push(b);
     });
@@ -265,18 +292,57 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
     setSelectedBankId(b.bankId);
     setResolvedName(b.name);
     setManualNameEdited(false);
+    setManualOverride(false);
     setStep('amount');
   };
 
   const handleSelectBankChoice = (bankId: string) => {
     if (bankId !== selectedBankId) {
       setManualNameEdited(false);
+      setManualOverride(false);
       setResolvedName('');
       setResolveError('');
       setResolveSource(null);
     }
     setSelectedBankId(bankId);
     setShowSelectBank(false);
+  };
+
+  const openAddBankModal = (prefillBankName = '') => {
+    setNewBankName(prefillBankName.trim());
+    setNewBankCode('');
+    setNewUserName('');
+    setAddBankError('');
+    setShowAddBankModal(true);
+  };
+
+  const handleSaveCustomBank = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanBank = newBankName.trim();
+    if (cleanBank.length < 2) {
+      setAddBankError('Please enter a valid bank name.');
+      return;
+    }
+    const added = addCustomBank({
+      name: cleanBank,
+      code: newBankCode.trim() || undefined,
+    });
+    setSelectedBankId(added.id);
+    setManualOverride(true);
+    const cleanUser = newUserName.trim().toUpperCase();
+    if (cleanUser) {
+      setResolvedName(cleanUser);
+      setManualNameEdited(true);
+      setResolveSource('local');
+    } else {
+      setResolvedName('');
+      setManualNameEdited(false);
+      setResolveSource(null);
+    }
+    setResolveError('');
+    setShowAddBankModal(false);
+    setShowSelectBank(false);
+    setBankQuery('');
   };
 
   const handleContinueFromReminder = () => {
@@ -290,6 +356,7 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
     const res = executeTransfer({
       accountNumber,
       bankId: selectedBankId || 'opay',
+      bankName: selectedBank?.name,
       recipientName: resolvedName.trim().toUpperCase() || 'RECIPIENT',
       amount: numericAmount,
       remark,
@@ -380,32 +447,46 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
               </div>
 
               {mode === 'bank' && (
-                <button
-                  onClick={() => setShowSelectBank(true)}
-                  className="w-full h-12 rounded-xl bg-[#F4F5F7] hover:bg-gray-200/70 px-4 flex items-center justify-between text-sm transition-colors cursor-pointer"
-                >
-                  {selectedBank ? (
-                    <div className="flex items-center gap-2.5">
-                      <BankAvatar bankId={selectedBank.id} bankName={selectedBank.name} size="sm" />
-                      <span className="font-semibold text-[#111827]">{selectedBank.name}</span>
-                    </div>
-                  ) : (
-                    <span className="text-gray-400">Select Bank</span>
-                  )}
-                  <ChevronRight className="w-4 h-4 text-gray-400" />
-                </button>
+                <div className="space-y-1.5">
+                  <button
+                    onClick={() => setShowSelectBank(true)}
+                    className="w-full h-12 rounded-xl bg-[#F4F5F7] hover:bg-gray-200/70 px-4 flex items-center justify-between text-sm transition-colors cursor-pointer"
+                  >
+                    {selectedBank ? (
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <BankAvatar bankId={selectedBank.id} bankName={selectedBank.name} size="sm" />
+                        <span className="font-semibold text-[#111827] truncate">{selectedBank.name}</span>
+                      </div>
+                    ) : (
+                      <span className="text-gray-400">Select Bank</span>
+                    )}
+                    <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
+                  </button>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => openAddBankModal()}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#00B876] hover:text-[#008C5A] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Bank missing? Add bank &amp; name</span>
+                    </button>
+                  </div>
+                </div>
               )}
 
-              {isMoniepointSelected && (
+              {allowManualName && (
                 <div className="space-y-1.5">
                   <label
-                    htmlFor="moniepoint-recipient-name"
+                    htmlFor="manual-recipient-name"
                     className="block text-xs font-semibold text-gray-600"
                   >
-                    Recipient Name (Moniepoint)
+                    {isMoniepointSelected
+                      ? 'Recipient Name (Moniepoint)'
+                      : 'Recipient Name'}
                   </label>
                   <input
-                    id="moniepoint-recipient-name"
+                    id="manual-recipient-name"
                     type="text"
                     value={resolvedName}
                     onChange={(e) => {
@@ -420,27 +501,39 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
                   />
                   {!resolvingName && !resolvedName.trim() && (
                     <p className="text-[11px] text-gray-500">
-                      Add the Moniepoint account holder&apos;s name to continue.
+                      Add the account holder&apos;s name to continue.
                     </p>
                   )}
                 </div>
               )}
 
-              {resolvingName && !(isMoniepointSelected && manualNameEdited) && (
+              {resolvingName && !(allowManualName && manualNameEdited) && (
                 <div className="flex items-center gap-2 rounded-xl bg-[#F4F5F7] px-3.5 py-2.5 text-xs font-medium text-gray-600">
                   <Loader2 className="w-4 h-4 animate-spin text-[#00B876] shrink-0" />
                   <span>Verifying account name via Monnify...</span>
                 </div>
               )}
 
-              {!resolvingName && resolveError && !isMoniepointSelected && (
-                <div className="flex items-center gap-2 rounded-xl bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-600">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{resolveError}</span>
+              {!resolvingName && resolveError && !allowManualName && (
+                <div className="rounded-xl bg-red-50 px-3.5 py-2.5 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-red-600">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{resolveError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualOverride(true);
+                      setResolveError('');
+                    }}
+                    className="text-xs font-semibold text-[#008C5A] hover:underline cursor-pointer"
+                  >
+                    Enter recipient name manually
+                  </button>
                 </div>
               )}
 
-              {!resolvingName && !resolveError && resolvedName.trim() && !(isMoniepointSelected && manualNameEdited) && (
+              {!resolvingName && !resolveError && resolvedName.trim() && !(allowManualName && manualNameEdited) && (
                 <div className="rounded-xl bg-[#E7F8F1] px-3.5 py-2.5 space-y-1">
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#008C5A]">
                     <span className="flex items-center gap-2 min-w-0">
@@ -464,7 +557,7 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
               disabled={
                 accountNumber.length !== 10 ||
                 !selectedBankId ||
-                (resolvingName && !(isMoniepointSelected && manualNameEdited)) ||
+                (resolvingName && !(allowManualName && manualNameEdited)) ||
                 !resolvedName.trim()
               }
               onClick={() => {
@@ -474,7 +567,7 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
               className={`w-full h-12 rounded-full font-semibold text-sm transition-colors cursor-pointer ${
                 accountNumber.length === 10 &&
                 selectedBankId &&
-                !(resolvingName && !(isMoniepointSelected && manualNameEdited)) &&
+                !(resolvingName && !(allowManualName && manualNameEdited)) &&
                 resolvedName.trim()
                   ? 'bg-[#00B876] hover:bg-[#00A368] text-white'
                   : 'bg-[#A7E6CE] text-white cursor-not-allowed'
@@ -758,15 +851,25 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
       {/* Select Bank Full Overlay */}
       {showSelectBank && (
         <div className="fixed inset-0 z-50 bg-white flex flex-col">
-          <header className="px-4 h-14 flex items-center gap-3 border-b border-gray-100 shrink-0">
+          <header className="px-4 h-14 flex items-center justify-between gap-3 border-b border-gray-100 shrink-0">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setShowSelectBank(false)}
+                className="w-10 h-10 -ml-2 rounded-full hover:bg-gray-100 flex items-center justify-center text-[#111827] cursor-pointer"
+                aria-label="Close select bank"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <h2 className="text-base font-display font-bold text-[#111827]">Select Bank</h2>
+            </div>
             <button
-              onClick={() => setShowSelectBank(false)}
-              className="w-10 h-10 -ml-2 rounded-full hover:bg-gray-100 flex items-center justify-center text-[#111827] cursor-pointer"
-              aria-label="Close select bank"
+              type="button"
+              onClick={() => openAddBankModal(bankQuery)}
+              className="inline-flex items-center gap-1 rounded-full bg-[#E7F8F1] hover:bg-[#D5F3E6] px-3 py-1.5 text-xs font-semibold text-[#008C5A] cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Bank</span>
             </button>
-            <h2 className="text-base font-display font-bold text-[#111827]">Select Bank</h2>
           </header>
 
           <div className="px-4 py-3 shrink-0">
@@ -821,15 +924,49 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
                       <button
                         key={bank.id}
                         onClick={() => handleSelectBankChoice(bank.id)}
-                        className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left hover:bg-gray-50 cursor-pointer"
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-gray-50 cursor-pointer"
                       >
-                        <BankAvatar bankId={bank.id} bankName={bank.name} size="md" />
-                        <span className="text-sm font-medium text-[#111827]">{bank.name}</span>
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <BankAvatar bankId={bank.id} bankName={bank.name} size="md" />
+                          <span className="text-sm font-medium text-[#111827] truncate">{bank.name}</span>
+                        </div>
+                        {bank.isCustom && (
+                          <span className="text-[10px] font-semibold text-[#008C5A] bg-[#E7F8F1] px-2 py-0.5 rounded-full shrink-0">
+                            Added
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>
                 </div>
               ))}
+
+              {filteredBanks.length === 0 && (
+                <div className="px-4 py-10 text-center space-y-3">
+                  <p className="text-sm font-medium text-gray-500">
+                    No bank found matching &ldquo;{bankQuery.trim()}&rdquo;
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openAddBankModal(bankQuery)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#00B876] hover:bg-[#00A368] text-white px-5 py-2.5 text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add &ldquo;{bankQuery.trim()}&rdquo;</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="px-4 py-5 border-t border-gray-100 text-center">
+                <button
+                  type="button"
+                  onClick={() => openAddBankModal(bankQuery)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#00B876] hover:text-[#008C5A] cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Can&apos;t find the bank? Add bank &amp; user name</span>
+                </button>
+              </div>
             </div>
 
             {/* Right A-Z Index Rail */}
@@ -1079,6 +1216,99 @@ export const TransferBankPage: React.FC<TransferBankPageProps> = ({ mode, prefil
               Pay
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Add Custom Bank & Recipient Name Modal */}
+      {showAddBankModal && (
+        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
+          <form
+            onSubmit={handleSaveCustomBank}
+            className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-display font-bold text-[#111827]">
+                Add Bank &amp; Recipient Name
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddBankModal(false)}
+                className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 cursor-pointer"
+                aria-label="Close add bank modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="custom-bank-name" className="block text-xs font-semibold text-gray-600 mb-1">
+                  Bank Name *
+                </label>
+                <input
+                  id="custom-bank-name"
+                  type="text"
+                  value={newBankName}
+                  onChange={(e) => {
+                    setNewBankName(e.target.value);
+                    setAddBankError('');
+                  }}
+                  placeholder="e.g. FairMoney MFB, Taj Bank, Lotus Bank"
+                  className="w-full h-11 rounded-xl bg-[#F4F5F7] px-3.5 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#00B876]"
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label htmlFor="custom-user-name" className="block text-xs font-semibold text-gray-600 mb-1">
+                  Name of User / Account Holder (Optional)
+                </label>
+                <input
+                  id="custom-user-name"
+                  type="text"
+                  value={newUserName}
+                  onChange={(e) => setNewUserName(e.target.value)}
+                  placeholder="Enter recipient full name"
+                  className="w-full h-11 rounded-xl bg-[#F4F5F7] px-3.5 text-sm uppercase text-[#111827] placeholder:normal-case placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#00B876]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="custom-bank-code" className="block text-xs font-semibold text-gray-600 mb-1">
+                  Bank Code (Optional)
+                </label>
+                <input
+                  id="custom-bank-code"
+                  type="tel"
+                  maxLength={6}
+                  value={newBankCode}
+                  onChange={(e) => setNewBankCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="3-6 digits if known"
+                  className="w-full h-11 rounded-xl bg-[#F4F5F7] px-3.5 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#00B876] tabular-nums"
+                />
+              </div>
+            </div>
+
+            {addBankError && (
+              <p className="text-xs font-semibold text-red-600">{addBankError}</p>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowAddBankModal(false)}
+                className="h-11 rounded-full bg-[#F4F5F7] hover:bg-gray-200 text-gray-700 font-semibold text-sm cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-11 rounded-full bg-[#00B876] hover:bg-[#00A368] text-white font-semibold text-sm cursor-pointer"
+              >
+                Save &amp; Select
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
