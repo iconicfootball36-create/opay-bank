@@ -170,6 +170,7 @@ interface BankContextValue {
   upgradeTier: () => void;
   updateAvatar: (avatarUrl: string | undefined) => void;
   markNotificationsRead: () => void;
+  deleteTransaction: (transactionId: string) => void;
   resetDemoData: () => void;
 }
 
@@ -956,6 +957,13 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
     updateState((prev) => ({ ...prev, unreadNotifications: 0 }));
   };
 
+  const deleteTransaction = (transactionId: string) => {
+    updateState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.filter((tx) => tx.id !== transactionId),
+    }));
+  };
+
   const resetDemoData = () => {
     localStorage.removeItem(STORAGE_KEY);
     setState(DEFAULT_STATE);
@@ -993,6 +1001,7 @@ export const BankProvider: React.FC<{ children: React.ReactNode }> = ({ children
         upgradeTier,
         updateAvatar,
         markNotificationsRead,
+        deleteTransaction,
         resetDemoData,
       }}
     >

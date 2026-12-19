@@ -9,6 +9,7 @@ import {
   Percent,
   SlidersHorizontal,
   Smartphone,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useBank } from '../context/BankContext';
@@ -20,7 +21,7 @@ interface TransactionsPageProps {
 }
 
 export const TransactionsPage: React.FC<TransactionsPageProps> = ({ initialType = 'all' }) => {
-  const { state, navigate, goBack } = useBank();
+  const { state, navigate, goBack, deleteTransaction } = useBank();
 
   const [typeFilter, setTypeFilter] = useState<TransactionType | 'all'>(initialType);
   const [statusFilter, setStatusFilter] = useState<TransactionStatus | 'all'>('all');
@@ -28,6 +29,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ initialType 
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<Transaction | null>(null);
 
   const filtered = useMemo(() => {
     return state.transactions.filter((tx) => {
@@ -238,33 +240,49 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ initialType 
           {/* Transaction List */}
           <div className="divide-y divide-gray-100">
             {filtered.map((tx) => (
-              <button
+              <div
                 key={tx.id}
-                onClick={() => navigate({ type: 'receipt', transactionId: tx.id })}
-                className="w-full py-3.5 flex items-center justify-between gap-3 text-left hover:bg-gray-50/80 rounded-xl px-1 transition-colors cursor-pointer"
+                className="relative w-full py-3.5 flex items-center justify-between gap-2 hover:bg-gray-50/80 rounded-xl px-1 transition-colors"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  {renderTxIcon(tx)}
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#111827] truncate">{tx.title}</p>
-                    <p className="text-xs text-gray-400 mt-0.5 tabular-nums">{tx.displayDate}</p>
+                <button
+                  onClick={() => navigate({ type: 'receipt', transactionId: tx.id })}
+                  className="flex-1 flex items-center justify-between gap-3 text-left min-w-0 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {renderTxIcon(tx)}
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#111827] truncate">{tx.title}</p>
+                      <p className="text-xs text-gray-400 mt-0.5 tabular-nums">{tx.displayDate}</p>
+                    </div>
                   </div>
-                </div>
 
-                <div className="text-right shrink-0">
-                  <p
-                    className={`text-sm font-display font-bold tabular-nums ${
-                      tx.direction === 'in' ? 'text-[#00B876]' : 'text-[#111827]'
-                    }`}
-                  >
-                    {tx.direction === 'in' ? '+' : '-'}
-                    {formatNaira(tx.amount)}
-                  </p>
-                  <span className="inline-block mt-0.5 rounded bg-[#E7F8F1] px-1.5 py-0.5 text-[10px] font-medium text-[#008C5A]">
-                    {tx.status}
-                  </span>
-                </div>
-              </button>
+                  <div className="text-right shrink-0">
+                    <p
+                      className={`text-sm font-display font-bold tabular-nums ${
+                        tx.direction === 'in' ? 'text-[#00B876]' : 'text-[#111827]'
+                      }`}
+                    >
+                      {tx.direction === 'in' ? '+' : '-'}
+                      {formatNaira(tx.amount)}
+                    </p>
+                    <span className="inline-block mt-0.5 rounded bg-[#E7F8F1] px-1.5 py-0.5 text-[10px] font-medium text-[#008C5A]">
+                      {tx.status}
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPendingDelete(tx);
+                  }}
+                  className="absolute -right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center text-gray-400 opacity-0 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                  aria-label={`Delete ${tx.title}`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             ))}
 
             {filtered.length === 0 && (
@@ -326,6 +344,63 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({ initialType 
               {categoryBreakdown.length === 0 && (
                 <p className="text-xs text-gray-400 text-center py-4">No outflow recorded yet</p>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Delete Confirmation Modal */}
+      {pendingDelete && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
+          <div className="w-full max-w-sm bg-white rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-display font-bold text-[#111827]">
+                Delete Transaction?
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 cursor-pointer"
+                aria-label="Close delete dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#F4F5F7] p-3.5 space-y-1">
+              <p className="text-sm font-semibold text-[#111827] truncate">
+                {pendingDelete.title}
+              </p>
+              <div className="flex items-center justify-between text-xs text-gray-500">
+                <span className="tabular-nums">{pendingDelete.displayDate}</span>
+                <span className="font-bold text-[#111827] tabular-nums">
+                  {pendingDelete.direction === 'in' ? '+' : '-'}
+                  {formatNaira(pendingDelete.amount)}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-xs text-gray-500 leading-relaxed">
+              This removes the record from your transaction history only. Your account balance will not change.
+            </p>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                className="h-11 rounded-full bg-[#F4F5F7] hover:bg-gray-200 text-gray-700 font-semibold text-sm cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteTransaction(pendingDelete.id);
+                  setPendingDelete(null);
+                }}
+                className="h-11 rounded-full bg-red-600 hover:bg-red-700 text-white font-semibold text-sm cursor-pointer"
+              >
+                Delete
+              </button>
             </div>
           </div>
         </div>

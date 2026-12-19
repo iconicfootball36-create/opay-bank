@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronLeft, Check, FileText, Image as ImageIcon, Sparkles } from 'lucide-react';
+import { ChevronLeft, Check, FileText, Image as ImageIcon, Sparkles, Trash2, X } from 'lucide-react';
 import { useBank } from '../context/BankContext';
 import { formatNaira } from '../data/banks';
 import { ReceiptThemeId } from '../types/bank';
@@ -25,12 +25,34 @@ const THEMES: {
 ];
 
 export const ReceiptScreen: React.FC<ReceiptScreenProps> = ({ transactionId }) => {
-  const { state, goBack } = useBank();
+  const { state, goBack, deleteTransaction } = useBank();
   const [selectedTheme, setSelectedTheme] = useState<ReceiptThemeId>('default');
   const [downloadMsg, setDownloadMsg] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const tx = state.transactions.find((t) => t.id === transactionId) || state.transactions[0];
   const theme = THEMES.find((t) => t.id === selectedTheme) || THEMES[0];
+
+  if (!tx) {
+    return (
+      <div className="min-h-screen bg-[#F4F5F7] flex flex-col">
+        <header className="sticky top-0 z-30 bg-[#F4F5F7]/95 backdrop-blur-md px-4 h-14 flex items-center justify-between">
+          <button
+            onClick={goBack}
+            className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-[#111827] hover:bg-black/5 rounded-full cursor-pointer"
+            aria-label="Go back"
+          >
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+          <h1 className="text-base font-display font-bold text-[#111827]">Share Receipt</h1>
+          <div className="w-10" />
+        </header>
+        <div className="flex-1 flex items-center justify-center px-6 text-center">
+          <p className="text-sm text-gray-500">This transaction is no longer in your history.</p>
+        </div>
+      </div>
+    );
+  }
 
   const handleShareAsImage = () => {
     const canvas = document.createElement('canvas');
@@ -159,7 +181,14 @@ export const ReceiptScreen: React.FC<ReceiptScreenProps> = ({ transactionId }) =
           <ChevronLeft className="w-6 h-6" />
         </button>
         <h1 className="text-base font-display font-bold text-[#111827]">Share Receipt</h1>
-        <div className="w-10" />
+        <button
+          type="button"
+          onClick={() => setConfirmDelete(true)}
+          className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center text-gray-400 opacity-0 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 rounded-full"
+          aria-label="Delete transaction"
+        >
+          <Trash2 className="w-5 h-5" />
+        </button>
       </header>
 
       <main className="flex-1 px-4 pb-6 max-w-xl w-full mx-auto flex flex-col justify-between gap-5">
@@ -333,6 +362,49 @@ export const ReceiptScreen: React.FC<ReceiptScreenProps> = ({ transactionId }) =
           </div>
         </div>
       </main>
+
+      {confirmDelete && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
+          <div className="w-full max-w-sm bg-white rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-display font-bold text-[#111827]">
+                Delete Transaction?
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 cursor-pointer"
+                aria-label="Close delete dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              This removes the record from your transaction history only. Your account balance will not change.
+            </p>
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="h-11 rounded-full bg-[#F4F5F7] hover:bg-gray-200 text-gray-700 font-semibold text-sm cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteTransaction(tx.id);
+                  setConfirmDelete(false);
+                  goBack();
+                }}
+                className="h-11 rounded-full bg-red-600 hover:bg-red-700 text-white font-semibold text-sm cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

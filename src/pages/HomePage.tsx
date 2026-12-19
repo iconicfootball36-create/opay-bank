@@ -236,19 +236,23 @@ export const HomePage: React.FC = () => {
 
             {/* Latest Activity / Bonus Strip */}
             <div className="px-4 py-3 flex items-center justify-between gap-2 bg-white">
-              <button
-                onClick={() => navigate({ type: 'receipt', transactionId: latestBonus.id })}
-                className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4 text-[#00B876] shrink-0" />
-                <span className="text-xs text-gray-700 truncate">
-                  {latestBonus.title}{' '}
-                  <strong className="text-[#00B876] font-semibold tabular-nums">
-                    {latestBonus.direction === 'in' ? '+' : '-'}
-                    {formatNaira(latestBonus.amount)}
-                  </strong>
-                </span>
-              </button>
+              {latestBonus ? (
+                <button
+                  onClick={() => navigate({ type: 'receipt', transactionId: latestBonus.id })}
+                  className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-[#00B876] shrink-0" />
+                  <span className="text-xs text-gray-700 truncate">
+                    {latestBonus.title}{' '}
+                    <strong className="text-[#00B876] font-semibold tabular-nums">
+                      {latestBonus.direction === 'in' ? '+' : '-'}
+                      {formatNaira(latestBonus.amount)}
+                    </strong>
+                  </span>
+                </button>
+              ) : (
+                <span className="text-xs text-gray-400 truncate">No recent transactions</span>
+              )}
 
               <button
                 onClick={() => navigate({ type: 'transactions' })}
@@ -455,6 +459,9 @@ export const HomePage: React.FC = () => {
                   </div>
                 </button>
               ))}
+              {state.transactions.length === 0 && (
+                <p className="py-6 text-center text-xs text-gray-400">No recent transactions</p>
+              )}
             </div>
           </div>
         </div>
